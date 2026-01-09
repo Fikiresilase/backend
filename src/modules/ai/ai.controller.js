@@ -41,6 +41,16 @@ class AiController {
             next(error);
         }
     }
+
+    async visualize(req, res, next) {
+        try {
+            const { patternName, patternDescription, apiKey } = req.body;
+            const result = await aiUsecase.generateVisualization(patternName, patternDescription, apiKey);
+            res.status(200).json(ApiResponse.success('Visual trace generated', result));
+        } catch (error) {
+            next(error);
+        }
+    }
 }
 
 module.exports = new AiController();

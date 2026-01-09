@@ -1,78 +1,74 @@
 const aiService = require('./ai.service');
+const aiAgent = require('./ai.agent');
+const AiExplanation = require('./aiExplanation.entity');
 
 class AiUsecase {
     async explainPattern(pattern, apiKey = null) {
-        const systemPrompt = aiService.createSystemPrompt('explanation');
-        const userPrompt = `
-Explain the "${pattern.name}" coding pattern. 
-Current description: ${pattern.description}
-Provide a comprehensive explanation with key points, common mistakes, and real-world applications.
-Remember to respond with valid JSON only.
-`;
-        const text = await aiService.makeRequest(`${systemPrompt}\n\n${userPrompt}`, apiKey);
-        return aiService.parseJsonResponse(text);
+        // 1. Check cache first
+        try {
+            const cached = await AiExplanation.findOne({ patternId: pattern.id });
+            if (cached) {
+                console.log(`[AiUsecase] Serving "${pattern.name}" explanation from cache`);
+                return cached.content;
+            }
+        } catch (error) {
+            console.error('[AiUsecase] Cache lookup failed:', error.message);
+            // Continue to AI if cache fails
+        }
+
+        // 2. Query AI
+        const systemInstruction = aiService.createSystemPrompt('explanation');
+        const userPrompt = `Provide a clear and educational explanation for the "${pattern.name}" coding pattern. Existing info: ${pattern.description}`;
+        const text = await aiService.makeRequest(userPrompt, systemInstruction, apiKey);
+        const result = aiService.parseJsonResponse(text);
+
+        // 3. Save to cache asynchronously (don't block response)
+        AiExplanation.findOneAndUpdate(
+            { patternId: pattern.id },
+            {
+                patternId: pattern.id,
+                patternName: pattern.name,
+                content: result
+            },
+            { upsert: true, new: true }
+        ).catch(err => console.error('[AiUsecase] Failed to save to cache:', err.message));
+
+        return result;
     }
 
     async getExamples(pattern, apiKey = null) {
-        const systemPrompt = aiService.createSystemPrompt('example');
-        const userPrompt = `
-Generate 1 practice problem for the "${pattern.name}" pattern.
-Provide solutions in JavaScript and Python ONLY.
-
-Pattern description: ${pattern.description}
-
-Create a standard difficulty problem that helps users practice this specific pattern.
-Ensure the problem has completely working solutions.
-
-IMPORTANT: PROVIDE CODE ONLY. NO COMMENTS.
-- Do NOT include any comments in the code.
-- Do NOT include step-by-step text walkthroughs.
-- Keep the solution clean and minimal.
-
-Target audience: Developers reviewing algorithms.
-
-CRITICAL JSON FORMATTING INSTRUCTIONS:
-1. Respond with VALID JSON only.
-2. Properly escape ALL double quotes within string values.
-3. Ensure no trailing commas.
-`;
-        const text = await aiService.makeRequest(`${systemPrompt}\n\n${userPrompt}`, apiKey);
+        const systemInstruction = aiService.createSystemPrompt('example');
+        const userPrompt = `Generate a high-quality practice problem for the "${pattern.name}" pattern with solutions in JavaScript and Python.`;
+        const text = await aiService.makeRequest(userPrompt, systemInstruction, apiKey);
         return aiService.parseJsonResponse(text);
     }
 
     async evaluateSolution(pattern, code, language, problemContext, apiKey = null) {
-        const systemPrompt = aiService.createSystemPrompt('evaluation');
-        const userPrompt = `
-Evaluate this ${language} solution for the "${pattern.name}" pattern:
-${problemContext ? `Problem Context: ${problemContext}\n\n` : ''}
-Code to evaluate:
+        const systemInstruction = aiService.createSystemPrompt('evaluation');
+        const userPrompt = `Evaluate this ${language} solution for "${pattern.name}".
+${problemContext ? `Context: ${problemContext}\n` : ''}
+Code:
 \`\`\`${language}
 ${code}
-\`\`\`
-Pattern: ${pattern.name}
-Description: ${pattern.description}
-Evaluate for correctness, efficiency, code quality, and adherence to the pattern.
-Remember to respond with valid JSON only.
-`;
-        const text = await aiService.makeRequest(`${systemPrompt}\n\n${userPrompt}`, apiKey);
+\`\`\``;
+        const text = await aiService.makeRequest(userPrompt, systemInstruction, apiKey);
         return aiService.parseJsonResponse(text);
     }
 
     async askQuestion(question, pattern, context, apiKey = null) {
         let contextText = '';
         if (context?.currentCode) {
-            contextText += `\nCurrent code (${context.language || 'unknown'}):\n\`\`\`\n${context.currentCode}\n\`\`\`\n`;
+            contextText += `Code (${context.language || 'unknown'}):\n${context.currentCode}\n`;
         }
 
-        const prompt = `
-You are a LeetCode coding pattern expert helping with the "${pattern.name}" pattern.
-Pattern description: ${pattern.description}
-${contextText}
-User question: ${question}
-Provide a helpful, educational response. Be concise but thorough.
-Respond with plain text (not JSON).
-`;
-        return aiService.makeRequest(prompt, apiKey);
+        const systemInstruction = `You are an expert on the "${pattern.name}" pattern. Be concise. Plain text only.`;
+        const userPrompt = `${contextText}Question: ${question}`;
+
+        return aiService.makeRequest(userPrompt, systemInstruction, apiKey);
+    }
+
+    async generateVisualization(patternName, patternDescription, apiKey = null) {
+        return aiAgent.generateVisualization(patternName, patternDescription, apiKey);
     }
 }
 
